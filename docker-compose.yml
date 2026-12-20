@@ -1,0 +1,36 @@
+# App + MySQL. Demo credentials only — change via environment before any real use.
+services:
+  app:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: mysql
+      DB_HOST: db
+      DB_PORT: "3306"
+      DB_NAME: leaddemo
+      DB_USERNAME: leaddemo
+      DB_PASSWORD: leaddemo
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: leaddemo
+      MYSQL_USER: leaddemo
+      MYSQL_PASSWORD: leaddemo
+      MYSQL_ROOT_PASSWORD: rootdemo
+    ports:
+      - "3306:3306"
+    volumes:
+      - lead-db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "--user=root", "--password=rootdemo", "ping", "-h", "localhost"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  lead-db-data:

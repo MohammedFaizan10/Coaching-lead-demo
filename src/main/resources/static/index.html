@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Demo Coaching Institute — Lead Dashboard</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, Arial, sans-serif; margin: 0; background: #f4f6fb; color: #1c2333; }
+  header { background: #1d4ed8; color: #fff; padding: 18px 24px; }
+  header h1 { margin: 0; font-size: 22px; }
+  header p { margin: 4px 0 0; opacity: .9; font-size: 14px; }
+  main { max-width: 1100px; margin: 0 auto; padding: 20px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 20px; }
+  .card { background: #fff; border-radius: 12px; padding: 16px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+  .card .num { font-size: 30px; font-weight: 700; }
+  .card .label { font-size: 13px; color: #5b6478; text-transform: uppercase; letter-spacing: .04em; }
+  .card.alert .num { color: #dc2626; }
+  section { background: #fff; border-radius: 12px; padding: 18px; margin-bottom: 20px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+  h2 { margin-top: 0; font-size: 17px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 8px; border-bottom: 1px solid #e5e9f2; vertical-align: top; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #e0e7ff; }
+  .NEW { background: #dbeafe; } .CONTACTED { background: #fef3c7; }
+  .DEMO_BOOKED { background: #ede9fe; } .ENROLLED { background: #d1fae5; } .LOST { background: #fee2e2; }
+  form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+  input, select, textarea, button { padding: 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; width: 100%; }
+  button { background: #1d4ed8; color: #fff; border: none; cursor: pointer; font-weight: 600; }
+  button:hover { background: #1e40af; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  .row select { width: auto; }
+  .muted { color: #5b6478; font-size: 13px; }
+  .due { color: #dc2626; font-weight: 600; }
+  #msg { margin-top: 10px; font-size: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Demo Coaching Institute, Hyderabad</h1>
+  <p>Lead response dashboard — every enquiry, one place. (Demo data only)</p>
+</header>
+<main>
+  <div class="cards" id="statsCards"></div>
+
+  <section>
+    <h2>Follow-ups due now</h2>
+    <div id="followUps" class="muted">Loading…</div>
+  </section>
+
+  <section>
+    <h2>Leads</h2>
+    <div class="row">
+      <label for="statusFilter">Filter by status:</label>
+      <select id="statusFilter">
+        <option value="">All</option>
+        <option>NEW</option><option>CONTACTED</option><option>DEMO_BOOKED</option>
+        <option>ENROLLED</option><option>LOST</option>
+      </select>
+      <button type="button" onclick="refresh()" style="width:auto">Refresh</button>
+    </div>
+    <table>
+      <thead><tr>
+        <th>Student</th><th>Phone</th><th>Course</th><th>Source</th>
+        <th>Status</th><th>Follow-up</th><th>Update status</th>
+      </tr></thead>
+      <tbody id="leadRows"></tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Add enquiry (walk-in / phone / website)</h2>
+    <form id="addForm">
+      <input name="studentName" placeholder="Student name *" required>
+      <input name="phone" placeholder="Phone *" required>
+      <input name="email" type="email" placeholder="Email (optional)">
+      <input name="courseInterest" placeholder="Course interest">
+      <select name="source">
+        <option>WHATSAPP</option><option>WEBSITE</option><option>WALKIN</option>
+      </select>
+      <input name="message" placeholder="Message / question">
+      <button type="submit">Add lead</button>
+    </form>
+    <div id="msg"></div>
+  </section>
+
+  <section>
+    <h2>Simulate a WhatsApp enquiry</h2>
+    <p class="muted">This calls <code>POST /api/webhooks/whatsapp</code> — the same endpoint a real
+    WhatsApp integration would hit. It creates the lead and shows the instant auto-reply.</p>
+    <form id="waForm">
+      <input name="name" placeholder="Student name" value="Demo Student G">
+      <input name="from" placeholder="WhatsApp number" value="9000000007" required>
+      <input name="courseInterest" placeholder="Course interest" value="NEET Long Term">
+      <input name="message" placeholder="Message" value="Hi, fees and timings please?">
+      <button type="submit">Send simulated WhatsApp enquiry</button>
+    </form>
+    <pre id="waResult" class="muted" style="white-space:pre-wrap"></pre>
+  </section>
+</main>
+
+<script>
+const STATUSES = ["NEW","CONTACTED","DEMO_BOOKED","ENROLLED","LOST"];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c =>
+  ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = iso => iso ? new Date(iso).toLocaleString("en-IN", {dateStyle:"medium", timeStyle:"short"}) : "—";
+
+async function refresh() {
+  const [stats, leads] = await Promise.all([
+    fetch("/api/leads/stats").then(r => r.json()),
+    fetch("/api/leads" + (document.getElementById("statusFilter").value
+      ? "?status=" + document.getElementById("statusFilter").value : "")).then(r => r.json())
+  ]);
+
+  const cards = [
+    ["Total leads", stats.totalLeads, ""],
+    ["Today's leads", stats.todayLeads, ""],
+    ["New", stats.byStatus.NEW ?? 0, ""],
+    ["Demo booked", stats.byStatus.DEMO_BOOKED ?? 0, ""],
+    ["Enrolled", stats.byStatus.ENROLLED ?? 0, ""],
+    ["Follow-ups due", stats.followUpsDueCount, "alert"]
+  ];
+  document.getElementById("statsCards").innerHTML = cards.map(([label, num, cls]) =>
+    `<div class="card ${cls}"><div class="num">${num}</div><div class="label">${label}</div></div>`).join("");
+
+  document.getElementById("followUps").innerHTML = stats.followUpsDue.length
+    ? "<ul>" + stats.followUpsDue.map(l =>
+        `<li><strong>${esc(l.studentName)}</strong> (${esc(l.phone)}) — ${esc(l.courseInterest || "general")} · due <span class="due">${fmt(l.followUpAt)}</span></li>`).join("") + "</ul>"
+    : "No follow-ups due. 🎉";
+
+  document.getElementById("leadRows").innerHTML = leads.map(l => `
+    <tr>
+      <td><strong>${esc(l.studentName)}</strong><br><span class="muted">${esc(l.message || "")}</span></td>
+      <td>${esc(l.phone)}</td>
+      <td>${esc(l.courseInterest || "—")}</td>
+      <td>${esc(l.source)}</td>
+      <td><span class="badge ${esc(l.status)}">${esc(l.status)}</span></td>
+      <td>${fmt(l.followUpAt)}</td>
+      <td>
+        <select onchange="updateStatus(${l.id}, this.value)">
+          <option value="">Change…</option>
+          ${STATUSES.map(s => `<option ${s === l.status ? "disabled" : ""}>${s}</option>`).join("")}
+        </select>
+      </td>
+    </tr>`).join("") || '<tr><td colspan="7" class="muted">No leads in this status.</td></tr>';
+}
+
+async function updateStatus(id, status) {
+  if (!status) return;
+  await fetch(`/api/leads/${id}/status`, {
+    method: "PATCH",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({status})
+  });
+  refresh();
+}
+
+document.getElementById("statusFilter").addEventListener("change", refresh);
+
+document.getElementById("addForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData(e.target).entries());
+  Object.keys(data).forEach(k => { if (data[k] === "") delete data[k]; });
+  const res = await fetch("/api/leads", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(data)
+  });
+  document.getElementById("msg").textContent = res.ok
+    ? "Lead added ✔" : "Could not add lead — check name and phone.";
+  if (res.ok) { e.target.reset(); refresh(); }
+});
+
+document.getElementById("waForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData(e.target).entries());
+  const res = await fetch("/api/webhooks/whatsapp", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(data)
+  });
+  const body = await res.json();
+  document.getElementById("waResult").textContent = res.ok
+    ? "Auto-reply sent to student:\n" + body.suggestedAutoReply +
+      "\n\nOwner alert:\n" + body.ownerAlert
+    : "Webhook failed: " + JSON.stringify(body);
+  refresh();
+});
+
+refresh();
+</script>
+</body>
+</html>

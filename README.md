@@ -5,12 +5,16 @@ coaching institute can capture every enquiry, reply instantly, and never lose a
 follow-up.
 
 > Demo data only: "Demo Coaching Institute, Hyderabad" and all students are fictional.
-> No real WhatsApp message is sent by this demo — the webhook is simulated.
+> Stage 1 simulated the WhatsApp webhook. **Stage 2 adds the real Meta WhatsApp
+> Cloud API workflow** (verification, signature check, real auto-reply) — see
+> "Real WhatsApp Cloud API (Stage 2)" below and `WHATSAPP_STAGE2.md`.
+> Without Meta env vars configured, sends are only logged ("simulated send"),
+> so the dashboard simulator keeps working with zero setup.
 
 ## What it does
 
-1. **Enquiry capture** — WhatsApp (simulated webhook), website form, or walk-in entry
-   all create a lead in one place.
+1. **Enquiry capture** — WhatsApp (simulated webhook or real Meta Cloud API),
+   website form, or walk-in entry all create a lead in one place.
 2. **Instant auto-reply** — the student immediately gets fees / timings / demo-class
    info (configurable text), instead of waiting hours for a counsellor.
 3. **Owner alert** — the institute gets a "new lead" alert summary.
@@ -127,15 +131,126 @@ curl http://localhost:8080/api/leads/stats
 Auto-reply text lives in `src/main/resources/application.properties`:
 
 ```properties
-institute.name=Demo Coaching Institute, Hyderabad
-institute.fees-info=[CONFIGURE: ...]
-institute.timings-info=[CONFIGURE: ...]
-institute.demo-class-info=[CONFIGURE: ...]
-institute.contact-info=[CONFIGURE: ...]
+institute.name=Demo Coaching Institute, Hyderabad (Demo)
+institute.fees-info=CA Foundation Rs 45,000/year, ... (demo fees)
+institute.timings-info=Morning batch 7-11 AM, Evening batch 4-8 PM (demo timings)
+institute.demo-class-info=Free 3-day demo class (demo)
+institute.contact-info=this WhatsApp number, or visit ... (demo address)
 ```
 
-Replace every `[CONFIGURE: ...]` placeholder with the institute's real details
-before showing a client live replies.
+These are realistic **demo** values so the auto-reply on your own phone looks
+real during Stage 2 testing. Replace every value with the client's real
+details before showing a client live replies.
+
+## Real WhatsApp Cloud API (Stage 2)
+
+The same endpoint now speaks real Meta:
+
+- `GET /api/webhooks/whatsapp` — Meta verification handshake
+  (`hub.mode` / `hub.verify_token` / `hub.challenge`).
+- `POST /api/webhooks/whatsapp` — if the payload has
+  `"object": "whatsapp_business_account"` it is treated as a real Meta event:
+  `X-Hub-Signature-256` is verified (HMAC-SHA256 with your app secret),
+  duplicate message ids are deduped, a lead is created from
+  `contacts[].profile.name` + `messages[].text.body`, and the auto-reply is
+  sent back through the Cloud API. Delivery/read `statuses` payloads are
+  acknowledged (200) and ignored. The old simulated JSON payload still works
+  for the dashboard simulator.
+
+### 1. Meta app + free test number (Stage 1, in the browser)
+
+1. https://developers.facebook.com/apps/ → **Create App** →
+   use case **Connect with customers through WhatsApp**.
+2. Open **WhatsApp → API Setup**. Meta creates a free **test business number**
+   for you. Note the **Phone number ID** shown there.
+3. Under **To**, add **your personal WhatsApp number** (+91...) and enter the
+   code Meta sends you. Your number is the *student/recipient* in testing.
+4. **Generate access token** and click **Send message** — you should receive
+   the `hello_world` template on your phone. Reply "Hi" to it.
+5. Also note your **App Secret**: App Dashboard → App Settings → Basic.
+
+> ⚠️ **Never register your personal number as the API sender.** Once a number
+> is registered on the WhatsApp Cloud API it can no longer be used normally
+> in the WhatsApp app. For testing, Meta's test number is the sender and your
+> personal number is the recipient. For a client, register *their* business
+> number (or use a second SIM for your own demo).
+
+### 2. Set environment variables (never hard-code secrets)
+
+Windows PowerShell (same window you will run Maven in):
+
+```powershell
+$env:WHATSAPP_VERIFY_TOKEN = "faizan-demo-verify"
+$env:WHATSAPP_ACCESS_TOKEN = "paste-temporary-token-from-api-setup"
+$env:WHATSAPP_PHONE_NUMBER_ID = "paste-phone-number-id"
+$env:WHATSAPP_APP_SECRET = "paste-app-secret"
+# optional: $env:WHATSAPP_API_VERSION = "v23.0"
+mvn spring-boot:run
+```
+
+Bash / macOS / Linux:
+
+```bash
+export WHATSAPP_VERIFY_TOKEN="faizan-demo-verify"
+export WHATSAPP_ACCESS_TOKEN="paste-temporary-token-from-api-setup"
+export WHATSAPP_PHONE_NUMBER_ID="paste-phone-number-id"
+export WHATSAPP_APP_SECRET="paste-app-secret"
+# optional: export WHATSAPP_API_VERSION="v23.0"
+mvn spring-boot:run
+```
+
+`WHATSAPP_VERIFY_TOKEN` is any string you invent — the same string goes into
+Meta's dashboard in step 4. If the access token / phone-number-id are empty,
+the app still runs and only logs `[WhatsApp simulated send]`.
+
+### 3. Expose your laptop with a tunnel
+
+Meta must reach your webhook over public HTTPS. With ngrok
+(https://ngrok.com/download), in a second terminal:
+
+```bash
+ngrok http 8080
+```
+
+Copy the `https://....ngrok-free.app` URL it prints.
+
+### 4. Point Meta's webhook at your app
+
+In the App Dashboard: **WhatsApp → Configuration → Webhook → Edit**:
+
+- **Callback URL:** `https://<your-ngrok-host>/api/webhooks/whatsapp`
+- **Verify token:** the same value as `WHATSAPP_VERIFY_TOKEN`
+  (default `faizan-demo-verify`)
+
+Click **Verify and save** — Meta calls our `GET` endpoint and we echo the
+challenge. Then click **Manage** next to Webhook fields and subscribe to the
+**`messages`** field.
+
+### 5. Test the real flow
+
+1. From your personal phone, send a WhatsApp message **to Meta's test number**:
+   `Hi, I want CA Foundation fees please`
+2. Within seconds you should get the auto-reply (demo fees/timings/demo class)
+   back on WhatsApp.
+3. Open http://localhost:8080 — a new lead with your WhatsApp profile name,
+   your number, course "CA Foundation", status NEW, follow-up tomorrow.
+4. Watch the app console: `[WhatsApp webhook] lead #... created ...` and
+   `[Owner alert] New lead: ...`.
+
+### Rules and pricing you must know
+
+- **24-hour window:** a business can send free-form text only within 24 hours
+  of the customer's last message. Outside that window, only pre-approved
+  **template** messages are allowed. Our auto-reply is always inside the
+  window because the student messages first.
+- **Pricing (India, Meta list rates):** service replies (like our auto-reply)
+  are free for the first **1,000 per business number per month**, then
+  **₹0.115** per delivered message. Marketing template messages cost
+  **₹0.8631** each. The client pays Meta/provider charges directly.
+- **Temporary token expires** (about a day). Next step for production: create
+  a **system user** in Meta Business Settings and generate a permanent token
+  with `whatsapp_business_messaging` + `whatsapp_business_management`
+  permissions. See `WHATSAPP_STAGE2.md` for teaching notes and common errors.
 
 ## 2-minute demo script (client call)
 
@@ -168,8 +283,11 @@ src/main/java/com/faizan/leaddemo/
   model/       Lead, LeadStatus, LeadSource
   repository/  LeadRepository (Spring Data JPA)
   dto/         request/response records with validation
-  service/     LeadService, AutoReplyService
-  controller/  LeadController, WhatsAppWebhookController
+  service/     LeadService, AutoReplyService,
+               WhatsAppCloudApiClient (sends via Meta Cloud API),
+               WhatsAppSignatureVerifier (X-Hub-Signature-256 HMAC check)
+  controller/  LeadController,
+               WhatsAppWebhookController (simulated + real Meta webhook)
   config/      SeedData (fictional demo leads)
 src/main/resources/
   application.properties            (H2 demo)
@@ -177,14 +295,17 @@ src/main/resources/
   application-postgres.properties   (PostgreSQL profile)
   static/index.html                 (dashboard)
 src/test/java/com/faizan/leaddemo/
-  LeadApiTest.java, AutoReplyServiceTest.java
+  LeadApiTest.java, AutoReplyServiceTest.java, WhatsAppWebhookTest.java
+WHATSAPP_STAGE2.md   Stage 2 teaching notes (verification, signature,
+                     idempotency, 24-hour window, common errors)
 Dockerfile, docker-compose.yml
 ```
 
 ## Next steps toward production
 
-- Connect the real WhatsApp Business Platform (or a BSP) to the webhook, with
-  opt-in and approved message templates.
+- ✅ Real WhatsApp Cloud API webhook + auto-reply (Stage 2). Still to do for
+  production: permanent system-user token, approved templates for
+  outside-24-hour messages, opt-in handling, client's own business number.
 - Owner alerts via WhatsApp/email; daily follow-up digest.
 - Login + roles for counsellors; export to Excel/Google Sheets.
 - Deploy on AWS EC2 with Docker, MySQL/PostgreSQL, HTTPS and backups.

@@ -6,10 +6,11 @@ import org.springframework.stereotype.Service;
 /**
  * Builds the instant first reply an institute would send on WhatsApp.
  *
- * Fees, timings and demo-class details are CONFIGURABLE placeholders
- * (see application.properties: institute.*). Replace them with the
- * institute's real details before any client use — never send a
- * placeholder to a real student.
+ * Fees, timings and demo-class details are configurable
+ * (see application.properties: institute.*). Stage 2 defaults are realistic
+ * DEMO values for the fictional "Demo Coaching Institute" so the reply on
+ * Faizan's own phone looks real while testing. Replace them with the
+ * client's real details before any client use.
  */
 @Service
 public class AutoReplyService {
@@ -21,11 +22,11 @@ public class AutoReplyService {
     private final String contactInfo;
 
     public AutoReplyService(
-            @Value("${institute.name:Demo Coaching Institute, Hyderabad}") String instituteName,
-            @Value("${institute.fees-info:[CONFIGURE: course fees]}") String feesInfo,
-            @Value("${institute.timings-info:[CONFIGURE: batch timings]}") String timingsInfo,
-            @Value("${institute.demo-class-info:[CONFIGURE: free demo class details]}") String demoClassInfo,
-            @Value("${institute.contact-info:[CONFIGURE: institute phone / address]}") String contactInfo) {
+            @Value("${institute.name:Demo Coaching Institute, Hyderabad (Demo)}") String instituteName,
+            @Value("${institute.fees-info:CA Foundation Rs 45,000/year (demo fees, instalments available)}") String feesInfo,
+            @Value("${institute.timings-info:Morning 7-11 AM, Evening 4-8 PM (demo timings)}") String timingsInfo,
+            @Value("${institute.demo-class-info:Free 3-day demo class (demo)}") String demoClassInfo,
+            @Value("${institute.contact-info:this WhatsApp number (demo)}") String contactInfo) {
         this.instituteName = instituteName;
         this.feesInfo = feesInfo;
         this.timingsInfo = timingsInfo;
